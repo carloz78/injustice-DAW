@@ -1,0 +1,64 @@
+name: Compilar INJUSTICE DAW
+# Se arranca solo cuando publicas un release con el .zip del proyecto adjunto (o a mano desde Actions -> Run workflow).
+# Descarga el .zip, compila en Windows, arma el instalador y lo sube a ese mismo release.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Nombre del release que tiene el .zip (vacío = el más reciente)"
+        required: false
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+      - name: Traer el proyecto del .zip del release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.event.release.tag_name }}"
+          if (-not $tag) { $tag = "${{ inputs.release }}" }
+          if (-not $tag) { $tag = gh release list --limit 1 --json tagName -q '.[0].tagName' }
+          $zip = $null
+          if ($tag) { gh release download $tag --pattern "*.zip" --dir src_zip --clobber 2>$null; $zip = Get-ChildItem src_zip\*.zip -ErrorAction SilentlyContinue | Select-Object -First 1 }
+          if ($zip) {
+            Expand-Archive $zip.FullName -DestinationPath code -Force
+            $cm = Get-ChildItem code -Recurse -Filter installer.iss | Select-Object -First 1
+            "SRC=$($cm.DirectoryName)" >> $env:GITHUB_ENV; "TAG=$tag" >> $env:GITHUB_ENV
+            Write-Host "Proyecto tomado de $($zip.Name) (release $tag)"
+          } elseif (Test-Path CMakeLists.txt) {
+            "SRC=$PWD" >> $env:GITHUB_ENV; Write-Host "Proyecto tomado del repositorio"
+          } else { throw "No encontré el .zip del proyecto en el release '$tag'. Adjunta el .zip al release y vuelve a intentar." }
+      - name: SDK de ASIO (opcional)
+        continue-on-error: true
+        run: git clone --depth 1 https://github.com/steinbergmedia/asiosdk "$env:SRC/third_party/asiosdk"
+      - name: Configurar
+        run: cmake -S "$env:SRC" -B "$env:SRC/build" -DCMAKE_BUILD_TYPE=Release
+      - name: Compilar
+        run: cmake --build "$env:SRC/build" --config Release --target EngineProbe InjusticeDAW
+      - name: Prueba del motor (sin interfaz)
+        run: '& "$env:SRC/build/tools/engine_probe/EngineProbe_artefacts/Release/EngineProbe.exe"'
+      - name: Instalar Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Crear instalador
+        run: |
+          Push-Location $env:SRC
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup falló" }
+          Pop-Location
+      - name: Subir el instalador al release
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$env:TAG" "$env:SRC/installer_out/INJUSTICE-DAW-Setup.exe" --clobber
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DAW-Setup
+          path: ${{ env.SRC }}/installer_out/INJUSTICE-DAW-Setup.exe
