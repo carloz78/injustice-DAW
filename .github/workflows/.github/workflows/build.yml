@@ -1,6 +1,4 @@
 name: Compilar INJUSTICE DAW
-# Se arranca solo cuando publicas un release con el .zip del proyecto adjunto (o a mano desde Actions -> Run workflow).
-# Descarga el .zip, compila en Windows, arma el instalador y lo sube a ese mismo release.
 on:
   release:
     types: [published]
@@ -62,3 +60,4 @@ jobs:
         with:
           name: DAW-Setup
           path: ${{ env.SRC }}/installer_out/INJUSTICE-DAW-Setup.exe
+      
